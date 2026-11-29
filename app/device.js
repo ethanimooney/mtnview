@@ -147,10 +147,15 @@
         if (!num || seen[num]) return;
         seen[num] = true;
         var subs = Array.isArray(dev.subList) ? dev.subList : [];
-        var simplink = null, urcu = null, j;
+        var simplink = null, urcu = null, hasAudioCec = false, hasNonAudioCec = false, j;
         for (j = 0; j < subs.length; j++) {
-          if (subs[j] && subs[j].id === 'SIMPLINK') simplink = subs[j];
-          else if (subs[j] && subs[j].id === 'URCU') urcu = subs[j];
+          if (subs[j] && subs[j].id === 'SIMPLINK') {
+            if (!simplink || subs[j].cecpDevType !== 5) simplink = subs[j];
+            if (subs[j].cecpDevType === 5) hasAudioCec = true;
+            else hasNonAudioCec = true;
+          } else if (subs[j] && subs[j].id === 'URCU') {
+            urcu = subs[j];
+          }
         }
         var label = dev.label || '';
         var osdName = (simplink && simplink.osdName) || '';
@@ -158,7 +163,7 @@
         var serviceType = (urcu && urcu.serviceType) || '';
         var isAudio = serviceType === 'audio'
           || (urcu && urcu.connectedInput === 'ARC')
-          || (simplink && simplink.cecpDevType === 5)
+          || (hasAudioCec && !hasNonAudioCec && !serviceType)
           || /sound\s*bar|sonos|bose|sennheiser|denon|marantz|yamaha|onkyo|home\s*theater|receiver|\bavr\b/i.test(label + ' ' + osdName);
         var pluggedIn = dev.hdmiPlugIn !== undefined ? !!dev.hdmiPlugIn : !!dev.connected;
         var isAwake = !!(dev.active || dev.activate || dev.hdmiSignalExist || (simplink && simplink.cecPower === 'On'));

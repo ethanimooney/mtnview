@@ -96,6 +96,30 @@ test('sources parses EIM devices, CEC metadata, audio/ARC flag, and falls back o
   const dev2 = loadDevice({ PalmServiceBridge: EimDeniedBridge });
   const list2 = await new Promise((resolve, reject) => dev2.sources((err, res) => (err ? reject(err) : resolve(res))));
   assert.deepEqual(Array.from(list2, (x) => x.number), [1, 2, 3, 4]);
+
+  // Apple TV advertising both Playback (4) and Audio System (5) must not be hidden as a soundbar.
+  class DualCecBridge {
+    call(_uri, _payload) {
+      setTimeout(() => {
+        this.onservicecallback(JSON.stringify({
+          returnValue: true,
+          devices: [
+            {
+              id: 'HDMI_1', label: 'AppleTV', connected: true, hdmiPlugIn: true, activate: true,
+              subList: [
+                { id: 'SIMPLINK', cecpDevType: 4, cecPower: 'On', osdName: 'Apple TV' },
+                { id: 'SIMPLINK', cecpDevType: 5, cecPower: 'On', osdName: 'Apple TV' },
+                { id: 'URCU', serviceType: 'ott', brandName: 'Apple' }
+              ]
+            }
+          ]
+        }));
+      }, 0);
+    }
+  }
+  const dev3 = loadDevice({ PalmServiceBridge: DualCecBridge });
+  const list3 = await new Promise((resolve, reject) => dev3.sources((err, res) => (err ? reject(err) : resolve(res))));
+  assert.deepEqual(Array.from(list3, (x) => [x.number, x.name, x.isAudio]), [[1, 'Apple TV', false]]);
 });
 
 test('settings falls back from com.palm.app.settings to com.webos.app.setting', (_, done) => {
