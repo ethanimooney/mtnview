@@ -7,8 +7,8 @@ cp /etc/hosts /tmp/mtnview-hosts
 cat << "HOSTS" >> /tmp/mtnview-hosts
 
 # --- LG OTA Firmware Updates (preserve root) ---
-0.0.0.0 snu.lge.com su.lge.com su-ssl.lge.com su-dev.lge.com su-op.lge.com snu-dev.lge.com snu-op.lge.com
-:: snu.lge.com su.lge.com su-ssl.lge.com su-dev.lge.com su-op.lge.com snu-dev.lge.com snu-op.lge.com
+0.0.0.0 snu.lge.com su.lge.com su-ssl.lge.com su-dev.lge.com su-op.lge.com snu-dev.lge.com snu-op.lge.com nsu.lge.com nsu-dev.lge.com nsu-op.lge.com lgtvonline.lge.com
+:: snu.lge.com su.lge.com su-ssl.lge.com su-dev.lge.com su-op.lge.com snu-dev.lge.com snu-op.lge.com nsu.lge.com nsu-dev.lge.com nsu-op.lge.com lgtvonline.lge.com
 
 # --- LG Ads & Promotions ---
 0.0.0.0 ad.lgappstv.com lgsmartad.com ad.lgsmartad.com us.ad.lgsmartad.com aic.ad.lgsmartad.com
