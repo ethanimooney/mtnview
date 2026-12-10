@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-/* Build an installable LG webOS .ipk package (pure Node ar + tar.gz, no Xcode tools needed). */
+/* Build an installable LG webOS .ipk package (pure Node ar + tar.gz, no SDK/Xcode tools needed). */
 import fs from 'fs';
 import path from 'path';
 import { execFileSync } from 'child_process';
@@ -8,8 +8,9 @@ import { fileURLToPath } from 'url';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(__dirname, '..');
 const appDir = path.join(root, 'app');
+const platformDir = path.join(root, 'platforms', 'webos');
 const distDir = path.join(root, 'dist');
-const appinfo = JSON.parse(fs.readFileSync(path.join(appDir, 'appinfo.json'), 'utf8'));
+const appinfo = JSON.parse(fs.readFileSync(path.join(platformDir, 'appinfo.json'), 'utf8'));
 const appId = appinfo.id;
 const version = appinfo.version || '1.0.0';
 const outIpk = path.join(distDir, `${appId}_${version}_all.ipk`);
@@ -23,6 +24,7 @@ fs.rmSync(workDir, { recursive: true, force: true });
 fs.mkdirSync(appTarget, { recursive: true });
 fs.mkdirSync(controlRoot, { recursive: true });
 
+/* Exclude macOS metadata and local Aerial MP4s (synced separately to persistent TV storage). */
 function isRuntimeSource(rel) {
   if (rel === '.DS_Store' || rel.endsWith('/.DS_Store')) return false;
   if (rel.startsWith('assets/aerials/')) return false;
@@ -39,13 +41,21 @@ function copyTree(srcDir, relBase = '') {
     } else if (entry.isFile() && isRuntimeSource(rel)) {
       const fullDst = path.join(appTarget, rel);
       fs.mkdirSync(path.dirname(fullDst), { recursive: true });
-      fs.copyFileSync(fullSrc, fullDst);
-      installedBytes += fs.statSync(fullSrc).size;
+      if (rel === 'index.html') {
+        const html = fs.readFileSync(fullSrc, 'utf8').replace('<!-- PLATFORM_SCRIPTS -->\n', '').replace('<!-- PLATFORM_SCRIPTS -->', '');
+        fs.writeFileSync(fullDst, html, 'utf8');
+        installedBytes += Buffer.byteLength(html, 'utf8');
+      } else {
+        fs.copyFileSync(fullSrc, fullDst);
+        installedBytes += fs.statSync(fullSrc).size;
+      }
     }
   }
 }
 
+/* Merge shared app/ core and LG webOS platform files (appinfo.json, device.js). */
 copyTree(appDir);
+copyTree(platformDir);
 
 const controlText = [
   `Package: ${appId}`,

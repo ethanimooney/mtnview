@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 
-const src = fs.readFileSync(new URL('../app/device.js', import.meta.url), 'utf8');
+const src = fs.readFileSync(new URL('../platforms/webos/device.js', import.meta.url), 'utf8');
 
 function loadDevice(globals = {}) {
   const windowObj = { ...globals };
@@ -19,10 +19,39 @@ function loadDevice(globals = {}) {
 test('returns unavailable error in desktop preview without webOS bridge', (_, done) => {
   const dev = loadDevice();
   assert.equal(dev.platform, 'webos');
+  assert.equal(dev.meta.brand, 'LG');
+  assert.equal(dev.meta.tvLabel, 'LG TV');
+  assert.equal(dev.capabilities.tvSettings, true);
+  assert.equal(dev.capabilities.turnOffScreen, true);
+  assert.equal(dev.capabilities.autoInputNames, true);
+  assert.equal(dev.isAvailable(), false);
   dev.setSource(1, (err) => {
     assert.ok(err && /LG TV/i.test(err.message));
     done();
   });
+});
+
+test('init registers webOSRelaunch listener and activates system window', () => {
+  const listeners = {};
+  let activated = 0;
+  let woke = 0;
+  const windowObj = {
+    webOSSystem: { activate() { activated++; } }
+  };
+  const ctx = vm.createContext({
+    window: windowObj,
+    document: {
+      addEventListener(name, fn) { listeners[name] = fn; }
+    },
+    setTimeout,
+    clearTimeout
+  });
+  vm.runInContext(src, ctx);
+  windowObj.FrameDevice.init({ onWake() { woke++; } });
+  assert.equal(typeof listeners.webOSRelaunch, 'function');
+  listeners.webOSRelaunch();
+  assert.equal(activated, 1);
+  assert.equal(woke, 1);
 });
 
 test('switches HDMI 1-4 via PalmServiceBridge applicationManager launch', (_, done) => {

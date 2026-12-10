@@ -1,4 +1,9 @@
-/* LG webOS TV Luna Service bridge (PalmServiceBridge / webOS.service). */
+/*
+ * LG webOS TV Luna Service adapter (window.FrameDevice).
+ * Wraps PalmServiceBridge / webOS.service for HDMI EIM discovery, app launching,
+ * screensaver inhibition, OLED screen-off, and webOSRelaunch activation.
+ * Keep strict ES5 (var, function) for webOS Chromium compatibility.
+ */
 (function () {
   'use strict';
 
@@ -116,6 +121,7 @@
     });
   }
 
+  /* Prefer SIMPLINK CEC OSD name, then recognizable URCU brand, then EIM label; normalize common names. */
   function cleanDeviceName(label, osdName, brandName, num) {
     var generic = /^hdmi[\s_-]*\d*$/i;
     var raw = '';
@@ -161,6 +167,7 @@
         var osdName = (simplink && simplink.osdName) || '';
         var brandName = (urcu && (urcu.brandName || urcu.labelName)) || '';
         var serviceType = (urcu && urcu.serviceType) || '';
+        /* Detect dedicated audio/eARC soundbars/AVRs without hiding playback devices (e.g. Apple TV) that advertise both CEC types. */
         var isAudio = serviceType === 'audio'
           || (urcu && urcu.connectedInput === 'ARC')
           || (hasAudioCec && !hasNonAudioCec && !serviceType)
@@ -243,6 +250,7 @@
     });
   }
 
+  /* Keep the TV's stock screensaver from overriding mtnview's own OLED Ambient Mode. */
   var screenSaverBridge = null;
   function inhibitScreenSaver() {
     var Bridge = window.WebOSServiceBridge || window.PalmServiceBridge;
@@ -316,8 +324,44 @@
     }, 15000);
   }
 
+  /* Re-activate the window and refresh inputs whenever webOS relaunches mtnview. */
+  function init(hooks) {
+    var onWake = hooks && typeof hooks.onWake === 'function' ? hooks.onWake : null;
+    if (typeof document !== 'undefined' && document && typeof document.addEventListener === 'function') {
+      document.addEventListener('webOSRelaunch', function () {
+        if (window.PalmSystem && typeof window.PalmSystem.activate === 'function') window.PalmSystem.activate();
+        if (window.webOSSystem && typeof window.webOSSystem.activate === 'function') window.webOSSystem.activate();
+        if (onWake) onWake();
+      });
+    }
+  }
+
   window.FrameDevice = {
     platform: 'webos',
+    meta: {
+      brand: 'LG',
+      tvLabel: 'LG TV',
+      tvMenuDesc: 'TV settings & LG Home',
+      homeLabel: 'LG Home',
+      homeMenuLabel: 'LG webOS Home',
+      homeMenuDesc: 'Open LG\u2019s stock Home screen',
+      appsMenuLabel: 'Installed webOS Apps',
+      appsMenuDesc: 'Launch Homebrew, Plex, Jellyfin, YouTube & other TV apps',
+      settingsMenuLabel: 'LG TV Settings',
+      remoteName: 'Magic Remote',
+      ambientLabel: 'OLED ambient mode',
+      ambientSectionTitle: 'OLED Protection & Audio',
+      redDesc: 'Blank the OLED panel immediately (keeps eARC audio playing)',
+      sleepDesc: 'Blank OLED panel after extended Ambient Mode (Red button works anytime)',
+      aboutDesc: 'LG webOS launcher \u00b7 custom Aerials via assets/aerials/manifest.json'
+    },
+    capabilities: {
+      tvSettings: true,
+      turnOffScreen: true,
+      autoInputNames: true
+    },
+    isAvailable: hasLuna,
+    init: init,
     launchApp: launchApp,
     home: home,
     settings: settings,

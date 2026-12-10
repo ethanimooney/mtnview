@@ -1,9 +1,13 @@
-/* mtnview Home for LG webOS — lean ES5 runtime. */
+/*
+ * mtnview Home — shared ES5 TV launcher runtime (LG webOS & Samsung Tizen).
+ * Platform-specific TV APIs live behind window.FrameDevice (platforms/<platform>/device.js).
+ * Keep strict ES5 (var, function) for compatibility with older TV Chromium engines.
+ */
 (function () {
   'use strict';
 
   var CONFIG = {
-    version: '1.1.0',
+    version: '1.2.0',
     prefsKey: 'mtnview.home.v1',
     weatherKey: 'mtnview.weather.v1',
     hdmiCacheKey: 'mtnview.hdmi.v1',
@@ -23,14 +27,16 @@
     aerialCrossfadeLeadSec: 1.2,
     aerialFadeUnloadMs: 1500,
     aerialTransitionTimeoutMs: 6000,
+    aerialStillCycleMs: 90000,
     locationToastMs: 8000,
     toastMs: 2400,
     wakeDebounceMs: 300
   };
 
+  /* Remote & keyboard keyCode map (includes Samsung Return 10009, Exit 10182, LG Back 461, and Red-Blue 403-406). */
   var KEYS = {
     37: 'left', 38: 'up', 39: 'right', 40: 'down',
-    13: 'ok', 27: 'back', 8: 'back', 10009: 'back', 461: 'back',
+    13: 'ok', 27: 'back', 8: 'back', 10009: 'back', 461: 'back', 10182: 'exit',
     403: 'red', 404: 'green', 405: 'yellow', 406: 'blue'
   };
 
@@ -44,12 +50,32 @@
   ];
 
   var SETTINGS_CARD = { id: 'tvsettings', port: 0, name: 'TV Settings', icon: 'tvsettings', verb: 'open', kind: 'settings' };
-  var PREVIEW_CARDS = [
+  var PREVIEW_HDMI_CARDS = [
     { id: 'hdmi-1', port: 1, name: 'HDMI 1', icon: 'hdmi', verb: 'watch', kind: 'hdmi' },
     { id: 'hdmi-2', port: 2, name: 'HDMI 2', icon: 'hdmi', verb: 'watch', kind: 'hdmi' },
-    { id: 'hdmi-3', port: 3, name: 'HDMI 3', icon: 'hdmi', verb: 'watch', kind: 'hdmi' },
-    SETTINGS_CARD
+    { id: 'hdmi-3', port: 3, name: 'HDMI 3', icon: 'hdmi', verb: 'watch', kind: 'hdmi' }
   ];
+  var HDMI_PRESETS = [
+    '', 'Apple TV', 'PS5', 'Nintendo Switch', 'Xbox', 'PC', 'Mac',
+    'Blu-ray', 'Roku', 'Fire TV', 'Shield', '__hidden__'
+  ];
+  var DEFAULT_META = {
+    brand: 'LG',
+    tvLabel: 'LG TV',
+    tvMenuDesc: 'TV settings & LG Home',
+    homeLabel: 'LG Home',
+    homeMenuLabel: 'LG webOS Home',
+    homeMenuDesc: 'Open LG\u2019s stock Home screen',
+    appsMenuLabel: 'Installed webOS Apps',
+    appsMenuDesc: 'Launch Homebrew, Plex, Jellyfin, YouTube & other TV apps',
+    settingsMenuLabel: 'LG TV Settings',
+    remoteName: 'Magic Remote',
+    ambientLabel: 'OLED ambient mode',
+    ambientSectionTitle: 'OLED Protection & Audio',
+    redDesc: 'Blank the OLED panel immediately (keeps eARC audio playing)',
+    sleepDesc: 'Blank OLED panel after extended Ambient Mode (Red button works anytime)',
+    aboutDesc: 'LG webOS launcher \u00b7 custom Aerials via assets/aerials/manifest.json'
+  };
 
   var AMBIENT_SPOTS = [
     { x: 140, y: 660 }, { x: 1080, y: 660 }, { x: 140, y: 160 },
@@ -73,13 +99,13 @@
 
   /* ---------- State ---------- */
   var S = {
-    c: { cardIdx: 0, controls: 'both', sounds: true, ambient: true, ambientSleep: '30', autoNight: true, tempUnit: isUsLocale ? 'F' : 'C', clock24: !isUsLocale },
+    c: { cardIdx: 0, controls: 'both', sounds: true, ambient: true, ambientSleep: '30', autoNight: true, tempUnit: isUsLocale ? 'F' : 'C', clock24: !isUsLocale, hdmiCustom: {} },
     zone: 'cards',
     cardIdx: 0,
     switching: null,
     view: 'home',       // 'home' | 'settings' | 'detail' | 'leave'
     settingsIdx: 0,
-    detailGroup: null,  // 'inputs' | 'aerials' | 'prefs' | 'lgtv'
+    detailGroup: null,  // 'inputs' | 'aerials' | 'prefs' | 'tv' | 'apps' | 'about'
     detailRow: 1,
     detailCol: 0,
     inputs: [],
@@ -91,14 +117,14 @@
     leaveIdx: 0
   };
 
-  var liveCards = null, hdmiStatus = {}, hdmiPollTimer = 0;
+  var liveCards = null, lastSourcesList = null, hdmiStatus = {}, hdmiPollTimer = 0;
   var weatherData = null, weatherTimer = 0, clockTimer = 0;
   var lastActivity = Date.now(), ambientActive = false, oledBlack = false, ambientEnteredAt = 0;
   var ambientShiftAt = 0, ambientSpotIdx = 0, ambientPos = AMBIENT_SPOTS[0], ambientTickTimer = 0;
   var nightOverride = null, toastTimer = 0, heldKeys = {}, lastWakeAt = 0;
 
-  var aerialSlot = 0, aerialIdx = Math.floor(Math.random() * AERIAL_MOUNTAINS.length);
-  var aerialCurrentSrc = '', aerialPreloadSrc = '', aerialTransitioning = false, aerialTransTimer = 0;
+  var aerialSlot = 0, aerialImgSlot = 0, aerialIdx = Math.floor(Math.random() * AERIAL_MOUNTAINS.length);
+  var aerialCurrentSrc = '', aerialPreloadSrc = '', aerialTransitioning = false, aerialTransTimer = 0, aerialStillTimer = 0;
   var locTimer = 0, locShownSrc = '';
 
   /* ---------- DOM refs ---------- */
@@ -107,21 +133,47 @@
   var clockPill = $('clockPill'), stageBody = $('stageBody'), ambientEl = $('ambient');
   var locEl = $('loc'), toastEl = $('toast'), overlayEl = $('overlay');
   var aerialVids = [$('aerial0'), $('aerial1')];
+  var aerialImgs = [$('aerialImg0'), $('aerialImg1')];
 
   /* ---------- Helpers ---------- */
   function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
   function esc(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
   function icon(name, cls) { return '<svg class="ico' + (cls ? ' ' + cls : '') + '" viewBox="0 0 24 24" aria-hidden="true">' + SVG[name] + '</svg>'; }
   function setHTML(el, html) { if (el && el._h !== html) { el._h = html; el.innerHTML = html; } }
+  function deviceMeta(key) {
+    var m = window.FrameDevice && window.FrameDevice.meta;
+    return (m && m[key] !== undefined) ? m[key] : DEFAULT_META[key];
+  }
+  function deviceCap(key, fallback) {
+    var c = window.FrameDevice && window.FrameDevice.capabilities;
+    return (c && typeof c[key] === 'boolean') ? c[key] : fallback;
+  }
   function hasTvBridge() {
+    if (window.FrameDevice && typeof FrameDevice.isAvailable === 'function') return !!FrameDevice.isAvailable();
     return !!(
       (window.webOS && window.webOS.service && typeof window.webOS.service.request === 'function') ||
       typeof window.PalmServiceBridge === 'function'
     );
   }
+  /* Apply any saved custom labels/hidden flags to fallback preview cards too. */
+  function previewCards() {
+    var out = [], i, base, custom, name, iconId;
+    for (i = 0; i < PREVIEW_HDMI_CARDS.length; i++) {
+      base = PREVIEW_HDMI_CARDS[i];
+      custom = customHdmiLabel(base.port);
+      if (custom === '__hidden__') continue;
+      name = custom || base.name;
+      iconId = detectIcon(name, '');
+      out.push({ id: base.id, port: base.port, name: name, icon: iconId, verb: detectVerb(iconId, ''), kind: 'hdmi' });
+    }
+    if (!out.length) out = PREVIEW_HDMI_CARDS.slice();
+    if (deviceCap('tvSettings', true)) out.push(SETTINGS_CARD);
+    return out;
+  }
   function cards() {
     if (liveCards && liveCards.length) return liveCards;
-    return hasTvBridge() ? [SETTINGS_CARD] : PREVIEW_CARDS;
+    if (hasTvBridge()) return deviceCap('tvSettings', true) ? [SETTINGS_CARD] : previewCards();
+    return previewCards();
   }
 
   /* ---------- Preferences ---------- */
@@ -140,6 +192,15 @@
       if (typeof s.autoNight === 'boolean') S.c.autoNight = s.autoNight;
       if (s.tempUnit === 'F' || s.tempUnit === 'C') S.c.tempUnit = s.tempUnit;
       if (typeof s.clock24 === 'boolean') S.c.clock24 = s.clock24;
+      if (s.hdmiCustom && typeof s.hdmiCustom === 'object') {
+        var clean = {}, k;
+        for (k in s.hdmiCustom) {
+          if (Object.prototype.hasOwnProperty.call(s.hdmiCustom, k) && typeof s.hdmiCustom[k] === 'string') {
+            clean[k] = s.hdmiCustom[k];
+          }
+        }
+        S.c.hdmiCustom = clean;
+      }
     } catch (e) { /* ignore */ }
     S.cardIdx = S.c.cardIdx;
   }
@@ -282,24 +343,40 @@
     if (iconId === 'pc') return 'use';
     return 'watch';
   }
+  function customHdmiLabel(num) {
+    var map = S.c.hdmiCustom;
+    return (map && typeof map[String(num)] === 'string') ? map[String(num)] : '';
+  }
   function seedCardsFromCache() {
     var cache = loadHdmiCache(), nums = Object.keys(cache).map(Number).filter(function (n) { return n >= 1 && n <= 4; }).sort(function (a, b) { return a - b; });
     if (!nums.length) return;
-    liveCards = nums.map(function (num) {
-      var entry = cache[num] || {}, name = entry.name || ('HDMI ' + num), stype = entry.serviceType || '';
-      var iconId = detectIcon(name, stype);
-      return { id: 'hdmi-' + num, port: num, name: name, icon: iconId, verb: detectVerb(iconId, stype), kind: 'hdmi' };
-    });
-    liveCards.push(SETTINGS_CARD);
+    var out = [], i, num, custom, entry, name, stype, iconId;
+    for (i = 0; i < nums.length; i++) {
+      num = nums[i];
+      custom = customHdmiLabel(num);
+      if (custom === '__hidden__') continue;
+      entry = cache[num] || {};
+      name = custom || entry.name || ('HDMI ' + num);
+      stype = custom ? '' : (entry.serviceType || '');
+      iconId = detectIcon(name, stype);
+      out.push({ id: 'hdmi-' + num, port: num, name: name, icon: iconId, verb: detectVerb(iconId, stype), kind: 'hdmi' });
+    }
+    if (deviceCap('tvSettings', true)) out.push(SETTINGS_CARD);
+    if (out.length) liveCards = out;
   }
+  /* Reconcile live TV source status with cached CEC names and user-configured custom labels. */
   function buildLiveCards(list) {
-    var cache = loadHdmiCache(), dirty = false, out = [], i, item, generic, name, stype, iconId;
+    var cache = loadHdmiCache(), dirty = false, out = [], fallback = [], i, item, generic, custom, name, stype, iconId, card;
     for (i = 0; i < list.length; i++) {
       item = list[i];
-      if (!item || !item.number || item.isAudio) continue;
-      if (!item.pluggedIn && !item.connected && !item.active) continue;
+      if (!item || !item.number) continue;
+      custom = customHdmiLabel(item.number);
+      if (custom === '__hidden__') continue;
+      if (!custom && item.isAudio) continue;
       generic = /^hdmi[\s_-]*\d*$/i.test(String(item.name || '').trim());
-      if (!generic && item.name) {
+      if (custom) {
+        name = custom;
+      } else if (!generic && item.name) {
         name = item.name;
         if (!cache[item.number] || cache[item.number].name !== name || cache[item.number].serviceType !== item.serviceType) {
           cache[item.number] = { name: name, serviceType: item.serviceType || '' };
@@ -310,13 +387,23 @@
       } else {
         name = 'HDMI ' + item.number;
       }
-      stype = item.serviceType || (cache[item.number] && cache[item.number].serviceType) || '';
+      stype = custom ? '' : (item.serviceType || (cache[item.number] && cache[item.number].serviceType) || '');
       iconId = detectIcon(name, stype);
-      out.push({ id: 'hdmi-' + item.number, port: item.number, name: name, icon: iconId, verb: detectVerb(iconId, stype), kind: 'hdmi' });
+      card = { id: 'hdmi-' + item.number, port: item.number, name: name, icon: iconId, verb: detectVerb(iconId, stype), kind: 'hdmi' };
+      fallback.push(card);
+      if (!item.pluggedIn && !item.connected && !item.active) continue;
+      out.push(card);
     }
     if (dirty) saveHdmiCache(cache);
-    out.push({ id: 'tvsettings', port: 0, name: 'TV Settings', icon: 'tvsettings', verb: 'open', kind: 'settings' });
+    if (!out.length && !deviceCap('tvSettings', true)) out = fallback.length ? fallback : PREVIEW_HDMI_CARDS.slice();
+    if (deviceCap('tvSettings', true)) out.push({ id: 'tvsettings', port: 0, name: 'TV Settings', icon: 'tvsettings', verb: 'open', kind: 'settings' });
     return out;
+  }
+  /* Rebuild cards immediately after the user cycles a custom HDMI label in Settings. */
+  function refreshLiveCards() {
+    if (!lastSourcesList) return;
+    liveCards = buildLiveCards(lastSourcesList);
+    S.cardIdx = clamp(S.cardIdx, 0, liveCards.length - 1);
   }
   function cardsSig(list) {
     return list.map(function (c) { return c.id + ':' + c.name + ':' + c.icon; }).join('|');
@@ -327,6 +414,7 @@
     if (window.FrameDevice && typeof FrameDevice.sources === 'function') {
       FrameDevice.sources(function (err, list) {
         if (!err && Array.isArray(list)) {
+          lastSourcesList = list;
           var nextMap = {}, changed = false, i, item, prev;
           for (i = 0; i < list.length; i++) {
             item = list[i];
@@ -518,7 +606,10 @@
     }, CONFIG.pixelShiftMs);
   }
 
-  /* ---------- Dual-Video Mountain Aerials (Single Active Decoder) ---------- */
+  /* ---------- Dual-Video & Still Mountain Aerials (Single Active Decoder) ---------- */
+  function isImageSrc(src) {
+    return /\.(?:jpe?g|png|webp|gif|avif)(?:[?#].*)?$/i.test(String(src || ''));
+  }
   function currentAerial() { return AERIAL_MOUNTAINS[aerialIdx % AERIAL_MOUNTAINS.length]; }
   function nextAerialItem() { return AERIAL_MOUNTAINS[(aerialIdx + 1) % AERIAL_MOUNTAINS.length]; }
   function showLocation(item, force) {
@@ -529,9 +620,30 @@
     locEl.className = 'loc is-on';
     locTimer = setTimeout(function () { locEl.className = 'loc'; }, CONFIG.locationToastMs);
   }
+  function clearVideos() {
+    for (var i = 0; i < 2; i++) {
+      if (!aerialVids[i]) continue;
+      aerialVids[i].className = 'aerial';
+      aerialVids[i].preload = 'none';
+      try { aerialVids[i].pause(); } catch (e) { /* ignore */ }
+      if (aerialVids[i].getAttribute('src')) {
+        aerialVids[i].removeAttribute('src');
+        try { aerialVids[i].load(); } catch (e) { /* ignore */ }
+      }
+    }
+  }
+  function clearStills() {
+    clearTimeout(aerialStillTimer);
+    for (var i = 0; i < 2; i++) {
+      if (!aerialImgs[i]) continue;
+      aerialImgs[i].className = 'aerial aerial-still';
+      aerialImgs[i].onload = null;
+      aerialImgs[i].onerror = null;
+    }
+  }
   function preloadNextAerial() {
     var next = nextAerialItem(), standby = aerialVids[1 - aerialSlot];
-    if (!standby || !next || aerialPreloadSrc === next.src || aerialCurrentSrc === next.src) return;
+    if (!standby || !next || isImageSrc(next.src) || aerialPreloadSrc === next.src || aerialCurrentSrc === next.src) return;
     aerialPreloadSrc = next.src;
     standby.preload = 'auto';
     standby.muted = true;
@@ -541,6 +653,7 @@
   }
   function stepAerial(delta) {
     clearTimeout(aerialTransTimer);
+    clearTimeout(aerialStillTimer);
     aerialTransitioning = false;
     aerialIdx = (aerialIdx + delta + AERIAL_MOUNTAINS.length) % AERIAL_MOUNTAINS.length;
     syncAerial();
@@ -550,19 +663,39 @@
     if (!active) {
       aerialCurrentSrc = ''; aerialPreloadSrc = ''; aerialTransitioning = false;
       clearTimeout(aerialTransTimer);
-      for (var i = 0; i < 2; i++) {
-        aerialVids[i].className = 'aerial';
-        aerialVids[i].preload = 'none';
-        try { aerialVids[i].pause(); } catch (e) { /* ignore */ }
-        if (aerialVids[i].getAttribute('src')) {
-          aerialVids[i].removeAttribute('src');
-          try { aerialVids[i].load(); } catch (e) { /* ignore */ }
-        }
-      }
+      clearVideos();
+      clearStills();
       locEl.className = 'loc';
       return;
     }
     var item = currentAerial(), curVid = aerialVids[aerialSlot];
+    if (isImageSrc(item.src)) {
+      if (item.src === aerialCurrentSrc) return;
+      clearVideos();
+      clearTimeout(aerialTransTimer);
+      clearTimeout(aerialStillTimer);
+      aerialPreloadSrc = '';
+      aerialTransitioning = false;
+      aerialCurrentSrc = item.src;
+      var nextImgSlot = 1 - aerialImgSlot;
+      var nextImg = aerialImgs[nextImgSlot], oldImg = aerialImgs[aerialImgSlot];
+      if (!nextImg) return;
+      nextImg.onload = function () {
+        if (aerialCurrentSrc !== item.src) return;
+        aerialImgSlot = nextImgSlot;
+        nextImg.className = 'aerial aerial-still is-playing is-top';
+        showLocation(item, true);
+        if (oldImg && oldImg !== nextImg) oldImg.className = 'aerial aerial-still';
+        if (AERIAL_MOUNTAINS.length > 1) {
+          clearTimeout(aerialStillTimer);
+          aerialStillTimer = setTimeout(function () { stepAerial(1); }, CONFIG.aerialStillCycleMs);
+        }
+      };
+      nextImg.onerror = function () { nextImg.className = 'aerial aerial-still'; };
+      nextImg.src = item.src;
+      return;
+    }
+    clearStills();
     if (item.src === aerialCurrentSrc) {
       if (curVid.paused && curVid.readyState >= 2) {
         try { var p = curVid.play(); if (p && p.catch) p.catch(function () {}); } catch (e) { /* ignore */ }
@@ -640,7 +773,20 @@
     } else {
       FrameDevice.setSource(port, function (err) {
         if (!S.switching || S.switching.port !== port) return;
-        if (err && !err.cancelled) { S.switching.status = 'error'; S.switching.error = err.message || ('Could not switch to HDMI ' + port + '.'); renderHome(); }
+        if (err && !err.cancelled) {
+          S.switching.status = 'error';
+          S.switching.error = err.message || ('Could not switch to HDMI ' + port + '.');
+          renderHome();
+        } else if (!err) {
+          /* If the app stays visible after a successful switch (e.g. local simulator), clear the spinner. */
+          setTimeout(function () {
+            if (!document.hidden && S.switching && S.switching.port === port && S.switching.status === 'switching') {
+              S.switching = null;
+              pollInputs();
+              renderHome();
+            }
+          }, 1200);
+        }
       });
     }
   }
@@ -681,7 +827,7 @@
   function closeOverlay() {
     cancelSwitching();
     if (S.view === 'detail' && (S.detailGroup === 'apps' || S.detailGroup === 'about')) {
-      openDetail('lgtv');
+      openDetail('tv');
     } else if (S.view === 'detail') {
       S.view = 'settings'; render();
     } else {
@@ -692,20 +838,44 @@
   /* ---------- Settings Model ---------- */
   function settingsGroups() {
     var hdmiCount = cards().filter(function (c) { return c.kind === 'hdmi'; }).length;
+    var inputsVal = deviceCap('autoInputNames', true)
+      ? (hdmiCount + ' auto-detected \u00b7 switch or label ports')
+      : (hdmiCount + ' on Home \u00b7 switch or label ports');
     return [
-      { id: 'inputs', name: 'HDMI Inputs', val: hdmiCount + ' auto-detected · switch any port' },
-      { id: 'aerials', name: 'Mountain Aerials', val: currentAerial().title + ' · ' + AERIAL_MOUNTAINS.length + ' scenes' },
-      { id: 'prefs', name: 'Ambient & Audio', val: (S.c.ambient ? 'OLED ambient on' : 'Ambient off') + ' · ' + (S.c.sounds ? 'Sounds on' : 'Muted') },
-      { id: 'lgtv', name: 'LG TV', val: 'TV settings & LG Home' }
+      { id: 'inputs', name: 'HDMI Inputs', val: inputsVal },
+      { id: 'aerials', name: 'Mountain Aerials', val: currentAerial().title + ' \u00b7 ' + AERIAL_MOUNTAINS.length + ' scenes' },
+      { id: 'prefs', name: 'Ambient & Audio', val: (S.c.ambient ? 'Ambient on' : 'Ambient off') + ' \u00b7 ' + (S.c.sounds ? 'Sounds on' : 'Muted') },
+      { id: 'tv', name: deviceMeta('tvLabel'), val: deviceMeta('tvMenuDesc') }
     ];
   }
   function detailModel(group) {
     if (group === 'inputs') {
       var items = S.inputs.length ? S.inputs.map(function (inp) {
-        var desc = inp.isAudio ? 'Audio / eARC (hidden on Home)' : inp.active ? 'Powered on · HDMI ' + inp.number : inp.connected ? 'Standby · HDMI ' + inp.number : inp.pluggedIn ? 'Asleep · HDMI ' + inp.number : 'Not plugged in · HDMI ' + inp.number;
-        return { action: 'input.' + inp.number, port: inp.number, label: inp.name, desc: desc };
-      }) : [{ action: 'inputs.retry', label: S.inputsLoading ? 'Loading inputs…' : (S.inputsError || 'Try again'), disabled: S.inputsLoading }];
-      return { title: 'HDMI Inputs', sections: [{ title: '', items: items }] };
+        var custom = customHdmiLabel(inp.number);
+        var displayLabel = (custom && custom !== '__hidden__') ? custom : inp.name;
+        var desc = custom === '__hidden__'
+          ? 'Hidden on Home \u00b7 HDMI ' + inp.number
+          : inp.isAudio
+            ? 'Audio / eARC (hidden on Home)'
+            : inp.active ? 'Powered on \u00b7 HDMI ' + inp.number : inp.connected ? 'Connected \u00b7 HDMI ' + inp.number : inp.pluggedIn ? 'Asleep \u00b7 HDMI ' + inp.number : 'Not plugged in \u00b7 HDMI ' + inp.number;
+        return { action: 'input.' + inp.number, port: inp.number, label: displayLabel, desc: desc };
+      }) : [{ action: 'inputs.retry', label: S.inputsLoading ? 'Loading inputs\u2026' : (S.inputsError || 'Try again'), disabled: S.inputsLoading }];
+      var sections = [{ title: 'Switch HDMI input', items: items }];
+      var portsForCustom = S.inputs.length ? S.inputs : [1, 2, 3, 4].map(function (n) { return { number: n, name: 'HDMI ' + n }; });
+      sections.push({
+        title: 'Customize Home labels (press OK to cycle)',
+        items: portsForCustom.map(function (inp) {
+          var custom = customHdmiLabel(inp.number);
+          var tag = custom === '__hidden__' ? 'Hidden' : (custom || ('Auto (' + inp.name + ')'));
+          return {
+            action: 'hdmiLabel.' + inp.number,
+            port: inp.number,
+            label: 'HDMI ' + inp.number + ': ' + tag,
+            desc: 'Sets card name & icon on Home (or hides eARC / unused ports)'
+          };
+        })
+      });
+      return { title: 'HDMI Inputs', sections: sections };
     }
     if (group === 'aerials') {
       return {
@@ -723,11 +893,11 @@
         title: 'Ambient & Audio',
         sections: [
           {
-            title: 'OLED Protection & Audio',
+            title: deviceMeta('ambientSectionTitle'),
             items: [
-              { action: 'toggle.ambient', label: 'OLED ambient mode: ' + (S.c.ambient ? 'On' : 'Off'), desc: 'Dim screen with drifting clock & Aerials after 2.5 min idle' },
-              { action: 'toggle.sleep', label: 'Ambient screen-off: ' + (SLEEP_NAMES[S.c.ambientSleep] || 'After 30 min'), desc: 'Blank OLED panel after extended Ambient Mode (Red button works anytime)' },
-              { action: 'toggle.night', label: 'Auto night dim: ' + (S.c.autoNight ? 'On' : 'Off'), desc: 'Deepen scrim & soften contrast 9 PM–6 AM (Green button toggles)' },
+              { action: 'toggle.ambient', label: deviceMeta('ambientLabel') + ': ' + (S.c.ambient ? 'On' : 'Off'), desc: 'Dim screen with drifting clock & Aerials after 2.5 min idle' },
+              { action: 'toggle.sleep', label: 'Ambient screen-off: ' + (SLEEP_NAMES[S.c.ambientSleep] || 'After 30 min'), desc: deviceMeta('sleepDesc') },
+              { action: 'toggle.night', label: 'Auto night dim: ' + (S.c.autoNight ? 'On' : 'Off'), desc: 'Deepen scrim & soften contrast 9 PM\u20136 AM (Green button toggles)' },
               { action: 'toggle.sounds', label: 'Navigation sounds: ' + (S.c.sounds ? 'On' : 'Off'), desc: 'Subtle tactile clicks when scrolling and selecting' }
             ]
           },
@@ -736,7 +906,7 @@
             horiz: true,
             items: [
               { action: 'toggle.clock24', label: S.c.clock24 ? '24-hour clock' : '12-hour clock' },
-              { action: 'toggle.tempUnit', label: S.c.tempUnit === 'C' ? 'Celsius (°C)' : 'Fahrenheit (°F)' }
+              { action: 'toggle.tempUnit', label: S.c.tempUnit === 'C' ? 'Celsius (\u00b0C)' : 'Fahrenheit (\u00b0F)' }
             ]
           },
           {
@@ -754,7 +924,7 @@
     if (group === 'apps') {
       var appItems = S.apps.length ? S.apps.map(function (a) {
         return { action: 'app.' + a.appId, appId: a.appId, label: a.name };
-      }) : [{ action: 'apps.retry', label: S.appsLoading ? 'Loading installed apps…' : (S.appsError || 'No apps found'), disabled: S.appsLoading }];
+      }) : [{ action: 'apps.retry', label: S.appsLoading ? 'Loading installed apps\u2026' : (S.appsError || 'No apps found'), disabled: S.appsLoading }];
       return { title: 'Installed Apps', sections: [{ title: '', items: appItems }] };
     }
     if (group === 'about') {
@@ -762,35 +932,35 @@
         title: 'Shortcuts & About',
         sections: [
           {
-            title: 'Magic Remote Shortcuts',
+            title: deviceMeta('remoteName') + ' Shortcuts',
             items: [
-              { action: 'info.red', label: 'Red button — Screen Off', desc: 'Blank the OLED panel immediately (keeps eARC audio playing)', disabled: true },
-              { action: 'info.green', label: 'Green button — Night Dim', desc: 'Toggle dark-room dim mode anytime', disabled: true },
-              { action: 'info.yellow', label: 'Yellow / Down — Ambient Mode', desc: 'Drifting clock & Aerials (Left/Right skips scenes)', disabled: true },
-              { action: 'info.blue', label: 'Blue button — Next Aerial', desc: 'Skip to the next mountain Aerial immediately', disabled: true }
+              { action: 'info.red', label: 'Red button \u2014 Screen Off', desc: deviceMeta('redDesc'), disabled: true },
+              { action: 'info.green', label: 'Green button \u2014 Night Dim', desc: 'Toggle dark-room dim mode anytime', disabled: true },
+              { action: 'info.yellow', label: 'Yellow / Down \u2014 Ambient Mode', desc: 'Drifting clock & Aerials (Left/Right skips scenes)', disabled: true },
+              { action: 'info.blue', label: 'Blue button \u2014 Next Aerial', desc: 'Skip to the next mountain Aerial immediately', disabled: true }
             ]
           },
           {
             title: 'About',
             items: [
-              { action: 'info.ver', label: 'mtnview v' + CONFIG.version, desc: 'LG webOS launcher · custom Aerials via assets/aerials/manifest.json', disabled: true }
+              { action: 'info.ver', label: 'mtnview v' + CONFIG.version, desc: deviceMeta('aboutDesc'), disabled: true }
             ]
           }
         ]
       };
     }
+    var tvItems = [
+      { action: 'tv.apps', label: deviceMeta('appsMenuLabel'), desc: deviceMeta('appsMenuDesc') },
+      { action: 'tv.inputs', label: 'Switch HDMI Input', desc: 'Pick or label any HDMI 1\u20134 input directly' }
+    ];
+    if (deviceCap('tvSettings', true)) {
+      tvItems.push({ action: 'tv.settings', label: deviceMeta('settingsMenuLabel'), desc: 'Picture, sound and network settings' });
+    }
+    tvItems.push({ action: 'tv.home', label: deviceMeta('homeMenuLabel'), desc: deviceMeta('homeMenuDesc') });
+    tvItems.push({ action: 'tv.about', label: 'Shortcuts & About', desc: deviceMeta('remoteName') + ' color keys & mtnview v' + CONFIG.version });
     return {
-      title: 'LG TV',
-      sections: [{
-        title: '',
-        items: [
-          { action: 'lgtv.apps', label: 'Installed webOS Apps', desc: 'Launch Homebrew, Plex, Jellyfin, YouTube & other TV apps' },
-          { action: 'lgtv.inputs', label: 'Switch HDMI Input', desc: 'Pick any HDMI 1–4 input directly (including eARC / soundbar ports)' },
-          { action: 'lgtv.settings', label: 'LG TV Settings', desc: 'Picture, sound and network settings' },
-          { action: 'lgtv.home', label: 'LG webOS Home', desc: 'Open LG’s stock Home screen' },
-          { action: 'lgtv.about', label: 'Shortcuts & About', desc: 'Magic Remote color keys & mtnview v' + CONFIG.version }
-        ]
-      }]
+      title: deviceMeta('tvLabel'),
+      sections: [{ title: '', items: tvItems }]
     };
   }
   function detailRows(model) {
@@ -835,15 +1005,27 @@
       FrameDevice.launchApp(item.appId, function () {});
     } else if (item.action.indexOf('input.') === 0) {
       FrameDevice.setSource(item.port, function () {});
-    } else if (item.action === 'lgtv.apps') {
+    } else if (item.action.indexOf('hdmiLabel.') === 0) {
+      var key = String(item.port);
+      var cur = customHdmiLabel(item.port);
+      var nextIdx = (HDMI_PRESETS.indexOf(cur) + 1) % HDMI_PRESETS.length;
+      var nextVal = HDMI_PRESETS[nextIdx];
+      if (!S.c.hdmiCustom) S.c.hdmiCustom = {};
+      if (nextVal) S.c.hdmiCustom[key] = nextVal;
+      else delete S.c.hdmiCustom[key];
+      savePrefs();
+      refreshLiveCards();
+      renderHome();
+      renderOverlay();
+    } else if (item.action === 'tv.apps') {
       openDetail('apps');
-    } else if (item.action === 'lgtv.inputs') {
+    } else if (item.action === 'tv.inputs') {
       openDetail('inputs');
-    } else if (item.action === 'lgtv.settings') {
+    } else if (item.action === 'tv.settings') {
       FrameDevice.settings(function () {});
-    } else if (item.action === 'lgtv.about') {
+    } else if (item.action === 'tv.about') {
       openDetail('about');
-    } else if (item.action === 'lgtv.home') {
+    } else if (item.action === 'tv.home') {
       FrameDevice.home(function () {});
     }
   }
@@ -940,10 +1122,11 @@
     if (!show) { setHTML(overlayEl, ''); return; }
 
     if (S.view === 'leave') {
-      setHTML(overlayEl, '<h2 class="msg-title">Leave Home?</h2><p class="msg-line">Open LG Home?</p>'
+      var homeLbl = deviceMeta('homeLabel');
+      setHTML(overlayEl, '<h2 class="msg-title">Leave Home?</h2><p class="msg-line">Open ' + esc(homeLbl) + '?</p>'
         + '<div class="msg-acts">'
         + '<button type="button" tabindex="-1" class="msg-btn' + (S.leaveIdx === 0 ? ' is-focus' : '') + '" data-z="leave" data-i="0">Stay</button>'
-        + '<button type="button" tabindex="-1" class="msg-btn' + (S.leaveIdx === 1 ? ' is-focus' : '') + '" data-z="leave" data-i="1">LG Home</button>'
+        + '<button type="button" tabindex="-1" class="msg-btn' + (S.leaveIdx === 1 ? ' is-focus' : '') + '" data-z="leave" data-i="1">' + esc(homeLbl) + '</button>'
         + '</div>');
       return;
     }
@@ -965,7 +1148,7 @@
     S.detailRow = clamp(S.detailRow, 0, rows.length - 1);
     S.detailCol = clamp(S.detailCol, 0, rows[S.detailRow].length - 1);
     var focusedItem = rows[S.detailRow][S.detailCol];
-    var backLbl = (S.detailGroup === 'apps' || S.detailGroup === 'about') ? 'LG TV' : 'Settings';
+    var backLbl = (S.detailGroup === 'apps' || S.detailGroup === 'about') ? deviceMeta('tvLabel') : 'Settings';
     var rowCursor = 1;
     var secHtml = model.sections.map(function (sec) {
       var optsHtml = sec.items.map(function (it, col) {
@@ -983,7 +1166,7 @@
     }).join('');
     var hintHtml = focusedItem.disabled
       ? '<span class="remote-key">Back</span><span>Return to ' + esc(backLbl) + '</span>'
-      : '<span class="remote-key">OK</span><span>' + esc(focusedItem.action === 'back' ? 'Return to ' + backLbl : typeof focusedItem.aerialIdx === 'number' ? 'Play this Aerial' : focusedItem.radio ? 'Apply selected setting' : focusedItem.action.indexOf('toggle.') === 0 ? 'Change setting' : 'Open on the TV') + '</span>';
+      : '<span class="remote-key">OK</span><span>' + esc(focusedItem.action === 'back' ? 'Return to ' + backLbl : typeof focusedItem.aerialIdx === 'number' ? 'Play this Aerial' : focusedItem.radio ? 'Apply selected setting' : (focusedItem.action.indexOf('toggle.') === 0 || focusedItem.action.indexOf('hdmiLabel.') === 0) ? 'Change setting' : 'Open on the TV') + '</span>';
     setHTML(overlayEl, '<div class="detail-back"><button type="button" tabindex="-1" class="choice back-btn' + (S.detailRow === 0 ? ' is-focus' : '') + '" data-z="detail" data-r="0" data-c="0">' + icon('left') + '<span>' + esc(backLbl) + '</span></button></div>'
       + '<h2 class="detail-title">' + esc(model.title) + '</h2>'
       + '<div class="detail-rows" id="detailRows">' + secHtml + '</div>'
@@ -1071,6 +1254,7 @@
     if (k === 'green') { if (ev.repeat) return; lastActivity = Date.now(); nightOverride = !isNightDim(); playSound('select'); renderHome(); showToast(nightOverride ? 'Night dim on' : 'Night dim off'); return; }
     if (k === 'yellow') { if (ev.repeat) return; if (ambientActive || oledBlack) { touchActivity(); playSound('back'); } else { playSound('move'); enterAmbient(); } return; }
     if (k === 'blue') { if (ev.repeat) return; lastActivity = Date.now(); if (oledBlack) { touchActivity(); return; } playSound('move'); stepAerial(1); return; }
+    if (k === 'exit') { if (ev.repeat) return; touchActivity(); cancelSwitching(); playSound('back'); S.view = 'leave'; S.leaveIdx = 0; render(); return; }
     if (ambientActive && !oledBlack && (k === 'left' || k === 'right')) {
       lastActivity = Date.now(); playSound('move'); stepAerial(k === 'right' ? 1 : -1); return;
     }
@@ -1145,11 +1329,9 @@
   window.addEventListener('resize', fit);
   window.addEventListener('blur', function () { heldKeys = {}; });
   window.addEventListener('focus', onWake);
-  document.addEventListener('webOSRelaunch', function () {
-    if (window.PalmSystem && typeof window.PalmSystem.activate === 'function') window.PalmSystem.activate();
-    if (window.webOSSystem && typeof window.webOSSystem.activate === 'function') window.webOSSystem.activate();
-    onWake();
-  });
+  if (window.FrameDevice && typeof FrameDevice.init === 'function') {
+    FrameDevice.init({ onWake: onWake });
+  }
   document.addEventListener('visibilitychange', function () {
     heldKeys = {};
     if (document.hidden) {

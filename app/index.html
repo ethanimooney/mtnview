@@ -12,6 +12,26 @@
     <div class="scene" id="scene">
       <div class="home" id="home">
         <div class="backdrop" id="backdrop">
+          <svg class="alpine-bg" viewBox="0 0 1920 1080" preserveAspectRatio="none" aria-hidden="true">
+            <defs>
+              <linearGradient id="mtnSky" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="#1a2c38"/>
+                <stop offset="48%" stop-color="#101b24"/>
+                <stop offset="100%" stop-color="#080c10"/>
+              </linearGradient>
+              <radialGradient id="mtnGlow" cx="26%" cy="22%" r="60%">
+                <stop offset="0%" stop-color="#3c6278" stop-opacity="0.34"/>
+                <stop offset="100%" stop-color="#080c10" stop-opacity="0"/>
+              </radialGradient>
+            </defs>
+            <rect width="1920" height="1080" fill="url(#mtnSky)"/>
+            <rect width="1920" height="1080" fill="url(#mtnGlow)"/>
+            <path fill="#0d1720" fill-opacity="0.72" d="M0 720 L220 560 L410 635 L690 450 L940 590 L1180 495 L1460 615 L1720 470 L1920 570 L1920 1080 L0 1080 Z"/>
+            <path fill="#091118" fill-opacity="0.88" d="M0 800 L180 680 L470 745 L780 580 L1080 715 L1390 595 L1690 710 L1920 635 L1920 1080 L0 1080 Z"/>
+            <path fill="#060a0e" d="M0 885 L310 770 L620 845 L970 725 L1310 830 L1640 755 L1920 825 L1920 1080 L0 1080 Z"/>
+          </svg>
+          <img class="aerial aerial-still" id="aerialImg0" alt="">
+          <img class="aerial aerial-still" id="aerialImg1" alt="">
           <video class="aerial" id="aerial0" autoplay muted playsinline preload="auto"></video>
           <video class="aerial" id="aerial1" muted playsinline preload="none"></video>
           <div class="vignette"></div>
@@ -28,6 +48,7 @@
     </div>
     <section class="overlay" id="overlay" hidden role="dialog" aria-modal="true"></section>
   </main>
+<!-- PLATFORM_SCRIPTS -->
 <script src="device.js"></script>
 <script src="main.js"></script>
 </body>

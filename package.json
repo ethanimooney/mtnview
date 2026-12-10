@@ -1,8 +1,8 @@
 {
   "name": "mtnview",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "private": true,
-  "description": "Minimalist, ad-free LG webOS TV launcher (forked from CleanFrame).",
+  "description": "Minimalist, ad-free TV launcher for LG webOS & Samsung Tizen (forked from CleanFrame).",
   "repository": {
     "type": "git",
     "url": "https://github.com/ethanimooney/mtnview.git"
@@ -13,10 +13,17 @@
   },
   "license": "MIT",
   "scripts": {
-    "dev": "node scripts/dev-server.mjs",
-    "test": "node --test scripts/test-webos-device.mjs",
-    "package": "node scripts/package-webos.mjs",
+    "dev": "node scripts/dev-server.mjs --platform=webos",
+    "dev:webos": "node scripts/dev-server.mjs --platform=webos",
+    "dev:tizen": "node scripts/dev-server.mjs --platform=tizen --mock",
+    "test": "node --test scripts/test-webos-device.mjs scripts/test-tizen-device.mjs",
+    "test:webos": "node --test scripts/test-webos-device.mjs",
+    "test:tizen": "node --test scripts/test-tizen-device.mjs",
+    "package": "node scripts/package-webos.mjs && node scripts/package-tizen.mjs",
+    "package:webos": "node scripts/package-webos.mjs",
+    "package:tizen": "node scripts/package-tizen.mjs",
     "deploy": "./scripts/deploy-lg.sh",
+    "deploy:tizen": "./scripts/deploy-tizen.sh",
     "restore-tv": "./scripts/restore-tv.sh",
     "sync-aerials": "./scripts/sync-aerials-lg.sh"
   },

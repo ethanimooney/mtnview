@@ -1,3 +1,8 @@
+/*
+ * Interactive mtnview.tv landing page controller.
+ * Powers the live TV simulator (LG webOS & Samsung Tizen modes), remote bar,
+ * keyboard navigation, installation tabs, and snippet copy buttons.
+ */
 (() => {
   'use strict';
 
@@ -13,14 +18,18 @@
     tvsettings: '<svg class="tv-dev-svg" viewBox="0 0 120 120" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="5.5" stroke-linecap="round"><line x1="22" y1="34" x2="98" y2="34"/><circle cx="46" cy="34" r="8" fill="currentColor"/><line x1="22" y1="60" x2="98" y2="60"/><circle cx="76" cy="60" r="8" fill="currentColor"/><line x1="22" y1="86" x2="98" y2="86"/><circle cx="52" cy="86" r="8" fill="currentColor"/></g></svg>'
   };
 
-  const CARDS = [
+  /* LG webOS includes the TV Settings card; Samsung Tizen hides it due to Tizen sandbox rules. */
+  const HDMI_CARDS = [
     { id: 'appletv', name: 'Apple TV', port: 'HDMI 1', active: true, verb: 'to watch', icon: 'appletv' },
     { id: 'ps5', name: 'PlayStation 5', port: 'HDMI 3', active: false, verb: 'to play', icon: 'ps5' },
-    { id: 'switch', name: 'Nintendo Switch', port: 'HDMI 4', active: false, verb: 'to play', icon: 'switch' },
-    { id: 'tvsettings', name: 'TV Settings', port: 'webOS', active: false, verb: 'to open', icon: 'tvsettings' }
+    { id: 'switch', name: 'Nintendo Switch', port: 'HDMI 4', active: false, verb: 'to play', icon: 'switch' }
   ];
+  const TV_SETTINGS_CARD = {
+    id: 'tvsettings', name: 'TV Settings', port: 'webOS', active: false, verb: 'to open', icon: 'tvsettings'
+  };
 
   const state = {
+    platform: 'webos', // 'webos' | 'tizen'
     cardIdx: 0,
     aerialIdx: 0,
     ambient: false,
@@ -49,18 +58,24 @@
   const tvLocSub = $('tvLocSub');
   const tvToast = $('tvToast');
   const tvLed = $('tvLed');
+  const tvOledHint = $('tvOledHint');
   const aerialImgs = [$('aerialImg0'), $('aerialImg1')];
 
   let toastTimer = null;
   let switchTimer = null;
 
+  function activeCards() {
+    return state.platform === 'webos' ? [...HDMI_CARDS, TV_SETTINGS_CARD] : HDMI_CARDS;
+  }
+
   function showToast(msg) {
     tvToast.textContent = msg;
     tvToast.classList.add('is-on');
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => tvToast.classList.remove('is-on'), 2100);
+    toastTimer = setTimeout(() => tvToast.classList.remove('is-on'), 2200);
   }
 
+  /* ---------- Clock ---------- */
   function updateClock() {
     const now = new Date();
     let h = now.getHours();
@@ -79,8 +94,12 @@
     });
   }
 
+  /* ---------- TV Simulator Rendering ---------- */
   function renderCards() {
-    tvCardRow.innerHTML = CARDS.map((card, i) => `
+    const cards = activeCards();
+    if (state.cardIdx >= cards.length) state.cardIdx = cards.length - 1;
+    tvCardRow.classList.toggle('is-three', cards.length === 3);
+    tvCardRow.innerHTML = cards.map((card, i) => `
       <button type="button" class="tv-card${i === state.cardIdx ? ' is-focus' : ''}" data-idx="${i}" role="option" aria-selected="${i === state.cardIdx}">
         ${card.active ? '<span class="tv-dot" aria-label="Active"></span>' : ''}
         <div class="tv-card-art">${ICONS[card.icon]}</div>
@@ -88,7 +107,7 @@
       </button>
     `).join('');
 
-    const cur = CARDS[state.cardIdx];
+    const cur = cards[state.cardIdx];
     tvHeroTitle.textContent = cur.name;
     tvPromptVerb.textContent = cur.verb;
     tvPromptMeta.textContent = cur.port;
@@ -114,6 +133,9 @@
     tvScreen.classList.toggle('is-night-dim', state.nightDim);
     tvScreen.classList.toggle('is-oled-black', state.oledBlack);
     tvLed.classList.toggle('is-standby', state.oledBlack);
+    tvOledHint.textContent = state.platform === 'tizen'
+      ? 'Screen Blackout · Click anywhere or press any key to wake'
+      : 'OLED Screen Off · Click anywhere or press any key to wake';
 
     $('remRed').classList.toggle('is-active', state.oledBlack);
     $('remGreen').classList.toggle('is-active', state.nightDim);
@@ -122,6 +144,22 @@
     tvSwitching.hidden = !state.switching;
     tvStageBody.hidden = state.switching;
     tvSettingsOverlay.hidden = !state.settingsOpen;
+  }
+
+  function setPlatform(platform) {
+    if (platform !== 'webos' && platform !== 'tizen') return;
+    state.platform = platform;
+    cancelSwitch();
+    document.querySelectorAll('.plat-btn').forEach((btn) => {
+      const active = btn.dataset.platform === platform;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-pressed', String(active));
+    });
+    renderCards();
+    syncModes();
+    showToast(platform === 'tizen'
+      ? 'Samsung Tizen mode · custom HDMI labels & Smart Hub exit'
+      : 'LG webOS mode · live CEC detection & OLED hardware off');
   }
 
   function setAerial(idx) {
@@ -133,7 +171,8 @@
   }
 
   function selectCard(idx) {
-    state.cardIdx = (idx + CARDS.length) % CARDS.length;
+    const cards = activeCards();
+    state.cardIdx = (idx + cards.length) % cards.length;
     if (state.ambient) state.ambient = false;
     if (state.oledBlack) state.oledBlack = false;
     if (state.switching) cancelSwitch();
@@ -152,7 +191,7 @@
       syncModes();
       return;
     }
-    const cur = CARDS[state.cardIdx];
+    const cur = activeCards()[state.cardIdx];
     if (cur.id === 'tvsettings') {
       state.settingsOpen = true;
       renderSettingsList();
@@ -166,8 +205,9 @@
     clearTimeout(switchTimer);
     switchTimer = setTimeout(() => {
       cancelSwitch();
-      showToast(`On an LG TV, this switches directly to ${cur.port}`);
-    }, 2600);
+      const tvName = state.platform === 'tizen' ? 'a Samsung TV' : 'an LG TV';
+      showToast(`On ${tvName}, this switches directly to ${cur.port}`);
+    }, 2400);
   }
 
   function cancelSwitch() {
@@ -176,19 +216,19 @@
     syncModes();
   }
 
-  // Card clicks
+  /* ---------- Event Listeners ---------- */
+  document.querySelectorAll('.plat-btn').forEach((btn) => {
+    btn.addEventListener('click', () => setPlatform(btn.dataset.platform));
+  });
+
   tvCardRow.addEventListener('click', (e) => {
     const btn = e.target.closest('.tv-card');
     if (!btn) return;
     const idx = Number(btn.dataset.idx);
-    if (idx === state.cardIdx) {
-      activateCurrentCard();
-    } else {
-      selectCard(idx);
-    }
+    if (idx === state.cardIdx) activateCurrentCard();
+    else selectCard(idx);
   });
 
-  // Settings overlay interactions
   $('tvSettingsBtn').addEventListener('click', () => {
     state.settingsOpen = true;
     state.ambient = false;
@@ -226,7 +266,6 @@
     syncModes();
   });
 
-  // Remote bar buttons
   $('remLeft').addEventListener('click', () => selectCard(state.cardIdx - 1));
   $('remRight').addEventListener('click', () => selectCard(state.cardIdx + 1));
   $('remOk').addEventListener('click', activateCurrentCard);
@@ -257,7 +296,7 @@
     showToast(`Aerial: ${AERIALS[state.aerialIdx].title}`);
   });
 
-  // Keyboard navigation when TV screen is focused
+  /* Keyboard navigation when TV screen is focused. */
   tvScreen.addEventListener('keydown', (e) => {
     if (e.key === 'ArrowLeft') { e.preventDefault(); selectCard(state.cardIdx - 1); }
     else if (e.key === 'ArrowRight') { e.preventDefault(); selectCard(state.cardIdx + 1); }
@@ -278,7 +317,8 @@
     }
   });
 
-  // Install tabs
+  /* Installation tabs (Quick LG .ipk, Rooted LG, Samsung Tizen .wgt). */
+  const INSTALL_PANELS = ['quick', 'rooted', 'tizen'];
   document.querySelectorAll('.tab-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
       const target = btn.dataset.tab;
@@ -287,25 +327,29 @@
         b.classList.toggle('is-active', active);
         b.setAttribute('aria-selected', String(active));
       });
-      $('panel-quick').hidden = target !== 'quick';
-      $('panel-rooted').hidden = target !== 'rooted';
+      INSTALL_PANELS.forEach((id) => {
+        const panel = $(`panel-${id}`);
+        if (panel) panel.hidden = target !== id;
+      });
     });
   });
 
-  // Copy rooted setup commands
-  $('copyCodeBtn').addEventListener('click', async () => {
-    const text = $('rootedSnippet').textContent;
-    const btn = $('copyCodeBtn');
-    try {
-      await navigator.clipboard.writeText(text);
-      btn.textContent = 'Copied!';
-      setTimeout(() => { btn.textContent = 'Copy commands'; }, 1800);
-    } catch {
-      btn.textContent = 'Select & copy';
-    }
+  /* Copy buttons for CLI setup snippets. */
+  document.querySelectorAll('.copy-btn[data-copy]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const target = $(btn.dataset.copy);
+      if (!target) return;
+      try {
+        await navigator.clipboard.writeText(target.textContent);
+        btn.textContent = 'Copied!';
+        setTimeout(() => { btn.textContent = 'Copy commands'; }, 1800);
+      } catch {
+        btn.textContent = 'Select & copy';
+      }
+    });
   });
 
-  // Init
+  /* ---------- Boot ---------- */
   updateClock();
   setInterval(updateClock, 15000);
   renderCards();

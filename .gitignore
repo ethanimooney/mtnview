@@ -41,6 +41,10 @@ PP*.woff2
 *.wgt
 *.ipk
 /app/assets/aerials/*.mp4
+/app/assets/aerials/*.jpg
+/app/assets/aerials/*.jpeg
+/app/assets/aerials/*.png
+/app/assets/aerials/manifest.json
 
 # Personal studies, research and draft writing stay local.
 /explorations/

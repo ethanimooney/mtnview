@@ -19,12 +19,14 @@ jobs:
       - name: Syntax & compatibility checks
         run: |
           node --check app/main.js
-          node --check app/device.js
+          node --check platforms/webos/device.js
+          node --check platforms/tizen/device.js
           node --check tv-backup/mtnview-home.js
-          sh -n scripts/deploy-lg.sh scripts/download-aerials.sh scripts/sync-aerials-lg.sh scripts/restore-tv.sh tv-backup/init.d/10-adblock-hosts tv-backup/init.d/99-mtnview tv-backup/init.d/99-mtnview-home
+          sh -n scripts/*.sh tv-backup/init.d/10-adblock-hosts tv-backup/init.d/99-mtnview tv-backup/init.d/99-mtnview-home
           ! grep -nE '(^|[{; ])(inset|gap):' app/style.css
-          node -e 'const a = require("./app/appinfo.json"); if (a.id !== "com.mtnview.launcher" || !Array.isArray(a.appCategory)) process.exit(1);'
-      - name: Run LG webOS device unit tests
-        run: node --test scripts/test-webos-device.mjs
-      - name: Build LG webOS .ipk package
-        run: node scripts/package-webos.mjs
+          node -e 'const a = require("./platforms/webos/appinfo.json"); if (a.id !== "com.mtnview.launcher" || !Array.isArray(a.appCategory)) process.exit(1);'
+          node -e 'const fs = require("fs"); const xml = fs.readFileSync("./platforms/tizen/config.xml", "utf8"); if (!/package="[A-Za-z0-9]{10}"/.test(xml) || !xml.includes("tv-samsung")) process.exit(1);'
+      - name: Run device unit tests (webOS & Tizen)
+        run: npm test
+      - name: Build LG webOS (.ipk) & Samsung Tizen (.wgt) packages
+        run: npm run package

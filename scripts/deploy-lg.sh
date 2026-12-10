@@ -18,7 +18,7 @@ echo "1/4 Running unit tests..."
 echo "2/4 Building LG webOS .ipk..."
 "$NODE_BIN" "$ROOT/scripts/package-webos.mjs"
 
-VERSION="$("$NODE_BIN" -e "console.log(require('$ROOT/app/appinfo.json').version)")"
+VERSION="$("$NODE_BIN" -e "console.log(require('$ROOT/platforms/webos/appinfo.json').version)")"
 IPK="$ROOT/dist/com.mtnview.launcher_${VERSION}_all.ipk"
 
 echo "3/4 Uploading $(basename "$IPK") to $TV_USER@$TV_IP..."
