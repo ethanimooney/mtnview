@@ -31,13 +31,21 @@ maybe_launch() {
       if (isAppleTv || hasSignal) process.exit(0);
     }
 
-    // Even if foreground has not settled yet, skip if Apple TV is actively signalling right now.
+    // Even if foreground has not settled yet, keep Apple TV active — and if foreground
+    // appId is blank (e.g. after a boot/system alert), re-register its HDMI app so
+    // webOS does not fire its 3-minute idle screensaver over active HDMI playback.
     const atv = devices.find((d) => {
       const subs = Array.isArray(d.subList) ? d.subList : [];
       const sl = subs.find((s) => s && s.id === "SIMPLINK");
       return /apple\s*tv/i.test((d.label || "") + " " + ((sl && sl.osdName) || ""));
     });
-    if (atv && atv.hdmiSignalExist) process.exit(0);
+    if (atv && atv.hdmiSignalExist) {
+      if (!appId) {
+        const atvApp = atv.appId || ("com.webos.app.hdmi" + (atv.port || 1));
+        execFileSync("/usr/bin/luna-send", ["-n", "1", "luna://com.webos.applicationManager/launch", JSON.stringify({ id: atvApp })], { stdio: "ignore", timeout: 4000 });
+      }
+      process.exit(0);
+    }
 
     execFileSync("/usr/bin/luna-send", ["-n", "1", "luna://com.webos.applicationManager/launch", "{\"id\":\"com.mtnview.launcher\"}"], { stdio: "ignore", timeout: 4000 });
   ' >/dev/null 2>&1

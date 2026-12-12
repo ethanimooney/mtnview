@@ -153,10 +153,35 @@ function watchDevice(dev) {
   });
 }
 
-/* Auto-return to mtnview when any non-Apple-TV HDMI console powers off. */
-let watchedPort = null, wasLive = false, lostCount = 0;
+/* Auto-return to mtnview when any non-Apple-TV HDMI console powers off,
+ * and heal blank foregroundAppInfo while an HDMI input is actively playing
+ * (prevents webOS's 3-minute idle screensaver from firing over active HDMI). */
+let watchedPort = null, wasLive = false, lostCount = 0, blankFgCount = 0;
 function checkHdmiSignal() {
   getForegroundApp((app) => {
+    if (!app) {
+      watchedPort = null; wasLive = false; lostCount = 0;
+      if (++blankFgCount >= 2) {
+        luna("luna://com.webos.service.videooutput/getStatus", {}, (err, out) => {
+          if (!err && out) {
+            try {
+              const data = JSON.parse(out);
+              const main = (data.video || []).find((v) => v && v.sink === "MAIN" && v.connected);
+              if (main && /^com\.webos\.app\.hdmi[1-4]$/.test(main.appId || "")) {
+                log("blank foreground while " + main.appId + " active -> re-focusing");
+                blankFgCount = 0;
+                launchTarget(main.appId);
+              }
+            } catch (e) {}
+          }
+          setTimeout(checkHdmiSignal, CONFIG.idlePollMs);
+        });
+        return;
+      }
+      setTimeout(checkHdmiSignal, CONFIG.idlePollMs);
+      return;
+    }
+    blankFgCount = 0;
     const m = /^com\.webos\.app\.hdmi([1-4])$/.exec(app);
     if (!m || app === rolePorts.appletv) {
       watchedPort = null; wasLive = false; lostCount = 0;
