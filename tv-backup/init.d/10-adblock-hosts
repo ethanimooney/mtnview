@@ -17,6 +17,8 @@ cat << "HOSTS" >> /tmp/mtnview-hosts
 :: info.lgsmartad.com us.info.lgsmartad.com aic.info.lgsmartad.com
 0.0.0.0 lgad.cjpowercast.com smartclip.net smartclip.com yumenetworks.com ngfts.lge.com qt2-ngfts.lge.com
 :: lgad.cjpowercast.com smartclip.net smartclip.com yumenetworks.com ngfts.lge.com qt2-ngfts.lge.com
+0.0.0.0 ngfts.tv.wiselg.com aic-ngfts.tv.wiselg.com aic-gfts.tv.wiselg.com lgchhomeapp.lgtvcommon.com aic.lgchhomeapp.lgtvcommon.com
+:: ngfts.tv.wiselg.com aic-ngfts.tv.wiselg.com aic-gfts.tv.wiselg.com lgchhomeapp.lgtvcommon.com aic.lgchhomeapp.lgtvcommon.com
 
 # --- LG ACR, Telemetry, Beacons & Nudges ---
 0.0.0.0 rdx2.lgtvsdp.com us.rdx2.lgtvsdp.com aic.rdx2.lgtvsdp.com
@@ -29,8 +31,9 @@ cat << "HOSTS" >> /tmp/mtnview-hosts
 :: recommend.lgtvsdp.com us.recommend.lgtvsdp.com aic.recommend.lgtvsdp.com
 0.0.0.0 ibs.lgappstv.com us.ibs.lgappstv.com
 :: ibs.lgappstv.com us.ibs.lgappstv.com
-0.0.0.0 cdpsvc.lgtvcommon.com us.cdpsvc.lgtvcommon.com cdpbeacon.lgtvcommon.com us.cdpbeacon.lgtvcommon.com aic.cdpbeacon.lgtvcommon.com
-:: cdpsvc.lgtvcommon.com us.cdpsvc.lgtvcommon.com cdpbeacon.lgtvcommon.com us.cdpbeacon.lgtvcommon.com aic.cdpbeacon.lgtvcommon.com
+0.0.0.0 cdpsvc.lgtvcommon.com us.cdpsvc.lgtvcommon.com aic.cdpsvc.lgtvcommon.com cdpbeacon.lgtvcommon.com us.cdpbeacon.lgtvcommon.com aic.cdpbeacon.lgtvcommon.com
+:: cdpsvc.lgtvcommon.com us.cdpsvc.lgtvcommon.com aic.cdpsvc.lgtvcommon.com cdpbeacon.lgtvcommon.com us.cdpbeacon.lgtvcommon.com aic.cdpbeacon.lgtvcommon.com
 HOSTS
 
 mount --bind /tmp/mtnview-hosts /etc/hosts
+luna-send -n 1 luna://com.webos.settingsservice/setSystemSettings '{"category":"option","settings":{"livePlus":"off"}}' >/dev/null 2>&1 &
